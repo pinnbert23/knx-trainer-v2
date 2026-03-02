@@ -52,7 +52,7 @@
     button{cursor:pointer; background:linear-gradient(180deg, rgba(34,197,94,.18), rgba(34,197,94,.08)); border:1px solid rgba(34,197,94,.38);}
     button.secondary{background:rgba(2,6,23,.35); border-color:var(--border); color:var(--muted);}
     button.danger{background:rgba(239,68,68,.10); border-color:rgba(239,68,68,.35);}
-    button:active{transform:translateY(1px);}
+    button:active{transform:translateY(1px);} button:disabled{opacity:.45; cursor:not-allowed;}
     .controls{display:grid; grid-template-columns: 1fr 1fr; gap:10px;}
     .controls .wide{grid-column:span 2;}
     @media (min-width: 820px) {
@@ -106,7 +106,7 @@
       <button class="tab" id="tabReport" type="button">Auswertung</button>
     </div>
     <div class="hint" style="margin-top:10px;">
-      Shortcuts: <span class="kbd">1-4</span> Antwort • <span class="kbd">Enter</span> weiter • <span class="kbd">R</span> random (Üben)
+      Shortcuts: <span class="kbd">1-4</span> Antwort • <span class="kbd">Enter</span> bestätigen/weiter • <span class="kbd">R</span> random (Üben)
     </div>
   </div>
 
@@ -124,6 +124,7 @@
         <option value="wrong">Nur falsche</option>
       </select>
       <button id="nextBtn">Nächste Frage</button>
+      <button id="confirmBtn">Antwort bestätigen</button>
       <button id="revealBtn" class="secondary">Lösung zeigen</button>
       <button id="resetBtn" class="danger">Reset</button>
     </div>
@@ -279,6 +280,8 @@ function getPracticePool() {
 
 let current = null;
 let locked = false;
+let selectedIdx = null;
+let confirmed = false;
 
 function renderStats() {
   document.getElementById("statPill").textContent = `${state.correct} ✅ / ${state.wrongCount} ❌ • Streak ${state.streak}`;
@@ -308,7 +311,10 @@ function pickQuestion(forceRandom=false) {
   }
 
   locked = false;
+  selectedIdx = null;
+  confirmed = false;
   renderQuestion();
+  setConfirmState();
 }
 
 function renderQuestion() {
@@ -334,6 +340,13 @@ function renderQuestion() {
     btn.addEventListener("click", () => choose(i));
     answers.appendChild(btn);
   });
+  setConfirmState();
+}
+
+function setConfirmState(){
+  const btn = document.getElementById("confirmBtn");
+  if (!btn) return;
+  btn.disabled = (selectedIdx === null) || confirmed || (!current);
 }
 
 function reveal() {
@@ -345,12 +358,31 @@ function reveal() {
 }
 
 function choose(i) {
-  if (locked || !current) return;
-  locked = true;
+  if (!current) return;
+
+  // If already confirmed, do not allow changing the graded answer
+  if (confirmed) return;
+
+  selectedIdx = i;
+
+  // Visual selection (neutral) before confirmation
+  const nodes = Array.from(document.querySelectorAll("#answers .ans"));
+  nodes.forEach((node, idx) => {
+    node.classList.remove("wrong");
+    node.classList.toggle("wrong", idx === i); // reuse 'wrong' as selection marker (neutral)
+  });
+
+  setConfirmState();
+}
+
+function confirmAnswer() {
+  if (!current || selectedIdx === null || confirmed) return;
+
+  confirmed = true;
 
   const opts = current.options || [];
   const nodes = Array.from(document.querySelectorAll("#answers .ans"));
-  const isCorrect = !!opts[i]?.isCorrect;
+  const isCorrect = !!opts[selectedIdx]?.isCorrect;
 
   state.seen[current.id] = true;
 
@@ -360,11 +392,14 @@ function choose(i) {
   nodes.forEach((node, idx) => {
     const c = !!opts[idx]?.isCorrect;
     if (c) node.classList.add("correct");
-    if (idx === i && !c) node.classList.add("wrong");
+    if (idx === selectedIdx && !c) node.classList.add("wrong");
+    if (idx !== selectedIdx) node.classList.remove("wrong");
   });
 
   if (current.explanation) document.getElementById("explainBox").textContent = current.explanation;
+
   save();
+  setConfirmState();
 }
 
 function downloadJSON(payload, filename) {
@@ -395,7 +430,9 @@ function resetAll() {
 
 // EXAM
 let exam = { active:false, tag:"", items:[], idx:0, answers:[] };
+let examSelectedIdx = null;
 let examLocked = false;
+  examSelectedIdx = null;
 
 function buildExamPool(tag) {
   let pool = QUESTIONS.slice();
@@ -454,6 +491,7 @@ function renderExamQuestion() {
 
   const answers = document.getElementById("examAnswers");
   answers.innerHTML = "";
+  examSelectedIdx = null;
 
   (q.options || []).forEach((opt, i) => {
     const btn = document.createElement("button");
@@ -466,25 +504,34 @@ function renderExamQuestion() {
 }
 
 function chooseExam(chosenIdx) {
-  if (examLocked) return;
-  examLocked = true;
+  if (!exam.active) return;
+
+  // allow re-selection before moving on
+  examSelectedIdx = chosenIdx;
+
+  const nodes = Array.from(document.querySelectorAll("#examAnswers .ans"));
+  nodes.forEach((node, i) => {
+    node.classList.toggle("wrong", i === chosenIdx); // neutral selection marker
+    if (i !== chosenIdx) node.classList.remove("wrong");
+  });
+}
+
+function examNext() {
+  if (!exam.active) return;
+
+  if (examSelectedIdx === null) {
+    alert("Bitte eine Antwort auswählen.");
+    return;
+  }
 
   const q = exam.items[exam.idx];
   const opts = q.options || [];
   const correctIdx = opts.findIndex(o => o.isCorrect);
 
-  exam.answers.push({ id: q.id, chosenIdx, correctIdx });
+  exam.answers.push({ id: q.id, chosenIdx: examSelectedIdx, correctIdx });
 
-  // minimal marker (no solution)
-  const nodes = Array.from(document.querySelectorAll("#examAnswers .ans"));
-  nodes.forEach((node, i) => { if (i === chosenIdx) node.classList.add("wrong"); });
-}
-
-function examNext() {
-  if (!exam.active) return;
-  if (exam.answers.length !== exam.idx + 1) { alert("Bitte eine Antwort auswählen."); return; }
   exam.idx += 1;
-  examLocked = false;
+  examSelectedIdx = null;
   renderExamQuestion();
 }
 
@@ -611,6 +658,7 @@ function showTab(which) {
 
 // Wiring
 document.getElementById("nextBtn").addEventListener("click", () => pickQuestion(false));
+document.getElementById("confirmBtn").addEventListener("click", confirmAnswer);
 document.getElementById("revealBtn").addEventListener("click", reveal);
 document.getElementById("exportBtn").addEventListener("click", exportPractice);
 document.getElementById("resetBtn").addEventListener("click", resetAll);
@@ -622,7 +670,10 @@ document.addEventListener("keydown", (e) => {
   const practiceVisible = !document.getElementById("practiceSection").classList.contains("hidden");
   if (!practiceVisible) return;
   if (e.key >= "1" && e.key <= "4") choose(parseInt(e.key,10)-1);
-  else if (e.key === "Enter") pickQuestion(false);
+  else if (e.key === "Enter") {
+    if (!confirmed && selectedIdx !== null) confirmAnswer();
+    else pickQuestion(false);
+  }
   else if (e.key.toLowerCase() === "r") pickQuestion(true);
 });
 
